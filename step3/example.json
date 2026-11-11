@@ -1,0 +1,16 @@
+{
+  "config": {
+    "sources": 4,
+    "workers": 2,
+    "capacity": 4,
+    "interval_min": 0.5,
+    "interval_max": 1.5,
+    "service_rate": 0.45,
+    "seed": 42
+  },
+  "options": {
+    "pilot": 1000,
+    "limit": 50000,
+    "delta": 0.1
+  }
+}

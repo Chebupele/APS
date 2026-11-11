@@ -9,41 +9,43 @@ hide footbox
 !pragma layout smetana
 title Мониторинг парковок — классы модели
 class SimulationModel {
-  - now: double
-  - horizon: double
-  - requestId: long
-  - sources: CameraSource[]
-  - workers: FrameProcessor[]
-  - buffer: FrameBuffer
-  - intake: IntakeDispatcher
-  - dispatch: ServiceDispatcher
-  - calendar: EventCalendar
-  - statistics: Statistics
+  + now: double
+  + horizon: double
+  + requestLimit: int?
+  + generationClosed: bool
+  + requestId: long
+  + sources: CameraSource[]
+  + workers: FrameProcessor[]
+  + buffer: FrameBuffer
+  + intake: IntakeDispatcher
+  + dispatch: ServiceDispatcher
+  + calendar: EventCalendar
+  + statistics: Statistics
   + initialize(): void
   + step(): bool
-  + run(): void
+  + run(): dict
 }
 class CameraSource {
-  - id: int
-  - minInterval: double
-  - maxInterval: double
+  + id: int
+  + minInterval: double
+  + maxInterval: double
   + generate(now: double, id: long): FrameRequest
   + nextArrival(now: double): double
 }
 class FrameRequest {
-  - id: long
-  - sourceId: int
-  - createdAt: double
-  - startedAt: double
-  - finishedAt: double
-  - status: string
+  + id: long
+  + sourceId: int
+  + createdAt: double
+  + startedAt: double
+  + finishedAt: double
+  + status: string
   + key(): (double, long)
   + getSourceId(): int
   + getTimes(): double[]
   + setState(status: string, now: double): void
 }
 class FrameBuffer {
-  - slots: FrameRequest?[]
+  + slots: FrameRequest?[]
   + isEmpty(): bool
   + findFreeRing(start: int): int?
   + evictOldest(): (int, FrameRequest)
@@ -51,51 +53,52 @@ class FrameBuffer {
   + takeNewest(): FrameRequest
 }
 class IntakeDispatcher {
-  - buffer: FrameBuffer
-  - statistics: Statistics
-  - writePointer: int
+  + buffer: FrameBuffer
+  + statistics: Statistics
+  + writePointer: int
   + onGenerated(request: FrameRequest, now: double): void
 }
 class ServiceDispatcher {
-  - buffer: FrameBuffer
-  - workers: FrameProcessor[]
-  - calendar: EventCalendar
-  - statistics: Statistics
-  - processorPointer: int
+  + buffer: FrameBuffer
+  + workers: FrameProcessor[]
+  + calendar: EventCalendar
+  + statistics: Statistics
+  + processorPointer: int
   + dispatch(now: double): void
-  - findFreeProcessor(): int?
+  + findFreeProcessor(): int?
 }
 class FrameProcessor {
-  - id: int
-  - serviceRate: double
-  - currentRequest: FrameRequest?
+  + id: int
+  + serviceRate: double
+  + currentRequest: FrameRequest?
   + isFree(): bool
   + start(request: FrameRequest, now: double): double
   + finish(now: double): FrameRequest
 }
 class EventCalendar {
-  - events: Event[]
+  - _events: Event[]
   + schedule(time: double, type: string, objectId: int): void
   + nextTime(): double?
   + popNext(): Event
+  + closeArrivals(): void
 }
 class Event {
-  - time: double
-  - type: string
-  - objectId: int
+  + time: double
+  + type: string
+  + objectId: int
   + getTime(): double
   + getType(): string
   + getObjectId(): int
 }
 class Statistics {
-  - generated: long[]
-  - refused: long[]
-  - completed: long[]
-  - busyTime: double[]
-  - times: double[][]
-  - journal: List
+  + generated: long[]
+  + refused: long[]
+  + completed: long[]
+  + busyTime: double[]
+  - _moments: dict[]
+  + journal: List
   + record(action: string, request: FrameRequest, now: double, workerId: int = -1): void
-  + showResults(horizon: double): void
+  + showResults(horizon: double): dict
 }
 SimulationModel *-- CameraSource
 SimulationModel *-- FrameProcessor
@@ -130,6 +133,7 @@ legend bottom
   ПЗ1: длительность обработки Exp(mu).
   Д1ОЗ1: запись по кольцу. Д1ОО3: выбивание самой старой заявки.
   Д2Б2: LIFO. Д2П2: выбор свободного прибора по кольцу.
-  Знак «-» — приватное поле, «+» — публичный метод.
+  Основные классы ядра; консольный ввод и эксперименты вынесены отдельно.
+  После остановки генерации заявки дообслуживаются.
 endlegend
 @enduml
