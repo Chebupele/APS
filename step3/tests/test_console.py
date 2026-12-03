@@ -50,6 +50,41 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("capacity", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_refusal_shows_replacement_and_other_slots(self):
+        r = self.run_cli(["step", "--config", "step3/example.json"], inputs="6\n\nq\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        output = r.stdout.split("Шаг 7 |", 1)[1]
+        self.assertIn("[! ОТКАЗ", output)
+        self.assertIn("И2.1: выбит из Б2", output)
+        self.assertIn("И3.2: записан в Б2", output)
+        buffer = output.split("БУФЕР ПОСЛЕ КОМАНДЫ", 1)[1].split("ПРИБОРЫ ПОСЛЕ КОМАНДЫ", 1)[0]
+        rows = {cells[0]: cells for line in buffer.splitlines()
+                if len(cells := [x.strip() for x in line.split("|")]) == 5 and cells[0].startswith("Б")}
+        self.assertEqual(rows["Б2 *"][1:3], ["И2.1", "И3.2"])
+        self.assertEqual(rows["Б0"][1:3], ["И0.2", "И0.2"])
+        self.assertEqual(rows["Б1"][1:3], ["И2.2", "И2.2"])
+        self.assertEqual(rows["Б3"][1:3], ["И3.1", "И3.1"])
+        self.assertIn("УБ -> Б3 (было Б2)", output)
+
+    def test_batch_retains_refusals_before_last_event(self):
+        r = self.run_cli(["step", "--config", "step3/example.json"], inputs="10\nq\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        output = r.stdout.split("Шаг 10 |", 1)[1]
+        self.assertIn("И2.1: выбит из Б2", output)
+        self.assertIn("И3.1: выбит из Б3", output)
+        self.assertIn("Пришло: 9 | Отказов: 2 | Начали: 3 | Завершили: 1", output)
+        self.assertLess(output.index("И2.1: выбит"), output.index("И3.1: выбит"))
+
+    def test_completion_and_reassignment_are_both_visible(self):
+        r = self.run_cli(["step", "--config", "step3/example.json"], inputs="8\n\nq\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        output = r.stdout.split("Шаг 9 |", 1)[1]
+        self.assertIn("[ГОТОВО", output)
+        self.assertIn("И1.1: обработан прибором П1", output)
+        self.assertIn("И1.2: выбран из Б3 по LIFO", output)
+        self.assertIn("И1.2: начал обработку на П1", output)
+        self.assertIn("Завершили: 1", output)
+
     def test_exports_match_calculated_totals(self):
         r = run_auto(dict(sources=2, workers=1, capacity=1, interval_min=.01,
                           interval_max=.02, service_rate=.1), dict(pilot=100, limit=200))

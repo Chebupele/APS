@@ -46,58 +46,113 @@ def action_text(a):
     return f"{r}: обработан прибором П{a['worker']}"
 
 
-def show_state(model):
+ACTION_LABELS = {
+    "GENERATED": "ПРИХОД", "BUFFERED": "В БУФЕР", "REFUSED": "! ОТКАЗ",
+    "SELECTED": "ВЫБОР LIFO", "STARTED": "НА ПРИБОР", "COMPLETED": "ГОТОВО",
+}
+
+
+def show_actions(actions):
+    if not actions:
+        print("  Новых действий нет.")
+        return
+    for a in actions:
+        print(f"  {f(a['time']):>9}  [{ACTION_LABELS[a['action']]:<10}] {action_text(a)}")
+
+
+def show_state(model, previous=None, actions=None):
     s = model.snapshot()
+    actions = s["actions"] if actions is None else actions
     phase = "завершён" if s["done"] else "дообслуживание" if s["phase"] == "drain" else "генерация"
     print("\n" + "="*76)
-    print(f"Шаг {s['step']} | t = {f(s['time'])} с | {phase} | УБ -> Б{s['ub']} | УП -> П{s['up']}")
-    print("КАМЕРЫ: " + " ".join(f"И{x['id']}" for x in s["sources"]))
-    print("    |  ДП: запись по кольцу, выбивание самой старой заявки")
-    print("    v")
-    for start in range(0, len(s["buffer"]), 8):
-        print("БУФЕР: " + " ".join(f"[Б{i}: {r['label'] if r else '-'}]"
-                                  for i, r in enumerate(s["buffer"])
-                                  if start <= i < start+8))
-    print("    |  ДВ: LIFO, свободный прибор по кольцу")
-    print("    v")
+    print(f"Шаг {s['step']} | t = {f(s['time'])} с | {phase}")
+    if previous and s["step"]-previous["step"] > 1:
+        print(f"Выполнены шаги {previous['step']+1}-{s['step']}; ниже все их действия.")
+    elif actions and s["event"]:
+        event = s["event"]
+        kind = "Поступление кадра с камеры И" if event["type"] == "ARRIVAL" else "Завершение обработки на П"
+        print(f"Событие: {kind}{event['objectId']} в t = {f(event['time'])} с")
+    print("-"*76)
+
+    print("\nДЕЙСТВИЯ ЗА КОМАНДУ (в порядке выполнения)")
+    show_actions(actions)
+    counts = {name: sum(a["action"] == name for a in actions)
+              for name in ("GENERATED", "REFUSED", "STARTED", "COMPLETED")}
+    print(f"  Пришло: {counts['GENERATED']} | Отказов: {counts['REFUSED']} | "
+          f"Начали: {counts['STARTED']} | Завершили: {counts['COMPLETED']}")
+
+    waiting = [r for r in s["buffer"] if r]
+    oldest = min(waiting, key=lambda r: (r["created"], r["id"])) if waiting else None
+    newest = max(waiting, key=lambda r: (r["created"], r["id"])) if waiting else None
+    print(f"\nБУФЕР ПОСЛЕ КОМАНДЫ: занято {len(waiting)} из {len(s['buffer'])}")
+    rows = []
+    for i, r in enumerate(s["buffer"]):
+        old = previous["buffer"][i] if previous else None
+        changed = previous is not None and (old["id"] if old else None) != (r["id"] if r else None)
+        marks = []
+        if i == s["ub"]: marks.append("УБ")
+        if r and r["id"] == newest["id"]: marks.append("следующая LIFO")
+        if r and r["id"] == oldest["id"] and oldest["id"] != newest["id"]: marks.append("самая старая")
+        rows.append([f"Б{i}" + (" *" if changed else ""),
+                     old["label"] if old else "-", r["label"] if r else "свободно",
+                     f(r["created"]) if r else "-", "; ".join(marks) or "-"])
+    table(["Ячейка", "Было", "Сейчас", "Создана, с", "Метки"], rows)
+    print("  * Изменилось содержимое. «Было» — до введённой команды.")
+    print("  LIFO — самая новая ожидающая заявка; УБ — начало поиска места.")
+
+    print("\nПРИБОРЫ ПОСЛЕ КОМАНДЫ")
+    rows = []
     for w in s["workers"]:
         r = w["request"]
-        print(f"П{w['id']}: " + (f"{r['label']}, завершение в {f(w['finish'])} с" if r else "свободен"))
+        old = previous["workers"][w["id"]]["request"] if previous else None
+        rows.append([f"П{w['id']}", old["label"] if old else "-",
+                     r["label"] if r else "свободен",
+                     f(w["finish"]) if r else "-", "УП" if w["id"] == s["up"] else "-"])
+    table(["Прибор", "Было", "Обрабатывает", "Завершение, с", "Указатель"], rows)
+    before_ub = f" (было Б{previous['ub']})" if previous else ""
+    before_up = f" (было П{previous['up']})" if previous else ""
+    print(f"УБ -> Б{s['ub']}{before_ub} | УП -> П{s['up']}{before_up}")
+
     stats = s["stats"]
-    print(f"Создано: {stats['generated']} | готово: {stats['completed']} | "
-          f"выбито: {stats['refused']} | в системе: {stats['remaining']}")
-    if s["actions"]:
-        print("\nДействия последнего события:")
-        for a in s["actions"]: print("  " + action_text(a))
+    busy = sum(not w["free"] for w in s["workers"])
+    print(f"\nИТОГО: создано {stats['generated']} | готово {stats['completed']} | "
+          f"отказы {stats['refused']}")
+    print(f"В системе: {stats['remaining']} = в буфере {len(waiting)} + на приборах {busy}")
+
     print("\nКалендарь:")
     if s["calendar"]:
-        table(["Время, с", "Событие", "Объект"],
-              [[f(e["time"]), "FINISH" if e["type"] == "FINISH" else "ARRIVAL",
+        table(["Время, с", "Следующее событие", "Объект"],
+              [[f(e["time"]), "Завершение (FINISH)" if e["type"] == "FINISH" else "Поступление (ARRIVAL)",
                 ("П" if e["type"] == "FINISH" else "И")+str(e["objectId"])] for e in s["calendar"]])
-    else: print("  Событий больше нет.")
+    else:
+        print("  Событий больше нет.")
 
 
 def step_mode(config):
     model = SimulationModel(config)
     print("\nИ0.3 — третий кадр камеры И0. ДП и ДВ — алгоритмы.")
+    print("Камеры -> ДП -> буфер -> ДВ -> приборы")
     print("Один шаг = одно событие и вызванные им действия диспетчеров.")
     show_state(model)
     while not model.done:
-        command = input("\nEnter — шаг; число — несколько шагов; j — журнал; s — статистика; q — выход: ").strip().lower()
+        command = input("\nEnter: шаг | число: несколько шагов | j: журнал | s: итоги | q: выход\n> ").strip().lower()
         if command == "q": return
         if command == "s":
             show_stats(model.statistics.showResults(model.now))
             continue
         if command == "j":
-            for a in model.statistics.journal:
-                print(f"{a['seq']:>4}  t={f(a['time'])}  {action_text(a)}")
+            print("\nЖУРНАЛ: последние 300 действий, от ранних к поздним")
+            show_actions(model.statistics.journal)
             continue
         if command and (not command.isdigit() or not 1 <= int(command) <= 1000):
             print("Введите число от 1 до 1000 или команду из подсказки.")
             continue
+        previous = model.snapshot()
+        actions = []
         for _ in range(int(command or 1)):
             if not model.step(): break
-        show_state(model)
+            actions.extend(model.statistics.lastActions)
+        show_state(model, previous, actions)
     print("\nГенерация завершена, все принятые заявки дообслужены.")
     show_stats(model.statistics.showResults(model.now))
 
